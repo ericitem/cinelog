@@ -35,10 +35,17 @@ Reverted `services/watchlist_service.py` and `routes/watchlist/watchlist.py` to 
 
 ## Comment 4 — Default Visibility
 **My position:**
+`WatchlistEntry.public` should default to `False` (private), and `add_to_watchlist()` / `POST /watchlist/<user_id>/add` should accept an explicit `public` flag so a user can opt in. I changed `models.py` from `default=True` to `default=False`, added a `public=False` parameter to `add_to_watchlist()`, and wired the route to read an optional `"public"` key from the request body (defaulting to `False` if omitted).
 
 **Reasoning:**
+Before this change, `WatchlistEntry.public` defaulted to `True` at the model layer, but the route never exposed a `public` field on the request body at all — meaning every caller was made public *without ever being asked*. That's the core problem: a default only represents a real choice if the caller had the option to choose otherwise. Here, nobody had that option, so `public=True` wasn't really "the user's default preference," it was a silent, unavoidable side effect of calling the endpoint.
+
+A watchlist entry also carries different privacy weight than a `CollectionEntry`. Collection represents a completed, past action ("I watched this and can rate it") — it's a factual record. A watchlist entry represents *intent* ("I'm curious about this and haven't committed to it yet"), which can expose more about a user's taste, curiosity, or the topics they're privately considering before they've decided whether to associate themselves with that film publicly. Defaulting the more sensitive, less-finalized signal to public is the riskier direction to default in.
+
+CineLog also has no frontend yet (per `README.md`, the API is consumed via `curl`/tests only) and this feature has not shipped to real users — it's still in PR review. That makes this the cheapest possible moment to choose the safer default: there's no existing public consumer relying on `public=True`, so there's no backward-compatibility cost to fixing it now, whereas shipping `public=True` first and flipping it later would silently change the visibility of data that real users already created.
 
 **Tradeoff acknowledged:**
+The strongest argument against my position: CineLog is explicitly a *community* film-tracking app, and defaults are sticky — most users never change them. If watchlist entries default to private, the feature may end up functionally private for nearly everyone, which undercuts the social-discovery value (seeing what your friends want to watch) that a "community" app is supposed to provide. I'm accepting that tradeoff deliberately: I'd rather under-deliver on discoverability at launch (a product/growth problem, fixable later with onboarding prompts, a "make your watchlist public" nudge, or a changed default backed by real usage data) than over-expose users' unconfirmed intent by default (a trust problem that's much harder to walk back once it happens once).
 
 ## Comment 5 — Sort Order
 **My position:**
