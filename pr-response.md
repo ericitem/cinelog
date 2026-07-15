@@ -196,9 +196,12 @@ pytest tests/ -v
 
 ### Git log
 
-Output of `git log --oneline origin/main..HEAD` as of this commit (a real screenshot of this output still needs to be captured and embedded here before final submission — see the note at the end of this document):
+![git log --oneline showing the feature/watchlist commit history, rebased onto main with no merge commits](docs/git-log-screenshot.png)
+
+Text form of the same output (`git log --oneline`), for reference:
 
 ```
+c8a4acf (HEAD -> feature/watchlist, origin/feature/watchlist) docs: complete AI usage section and PR description
 d47f313 docs: record stretch feature implementations
 f9acce2 test: cover adding an already-collected film to the watchlist
 e4ab923 feat: add remove_from_watchlist service function and endpoint
@@ -218,6 +221,10 @@ f4e92ef fix: rename save_to_watchlist to add_to_watchlist
 6ac2f1e docs: add PR response doc skeleton
 9f07a53 fix: update film retrieval method to use db.session.get in collection and watchlist services
 e8c7349 feat: add watchlist model, service, and endpoint
+bbe206c (upstream/main, origin/main, origin/HEAD, main) Merge pull request #2 from ascherj/chore/add-gitignore
+718a9a8 chore: add .gitignore for generated files
+07ca580 refactor: migrate film IDs from integer to UUID
+014ae54 feat: initial CineLog API with film collection feature
 ```
 
-Note: these commit hashes will change again once this branch is pushed and if any further rewording happens — re-run the command above before capturing the final screenshot.
+The 19 commits above `bbe206c` (the `main` merge base) are this PR's history — all conventional-commit-prefixed, no merge commits, rebased cleanly onto the UUID-migrated `main`.
