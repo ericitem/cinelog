@@ -203,3 +203,21 @@ def test_add_to_watchlist_public_override(app, sample_user, sample_film):
     with app.app_context():
         entry = add_to_watchlist(user_id=sample_user, film_id=sample_film, public=True)
         assert entry.public is True
+
+
+# ── Additional edge case (stretch) ───────────────────────────────────────────
+
+def test_add_to_watchlist_film_already_in_collection_still_allowed(app, sample_user, sample_film):
+    """
+    A film already logged in a user's collection (already watched) should
+    still be addable to that user's watchlist — collection and watchlist are
+    independent, and re-watching something you've already seen is a normal
+    use case CineLog should support, not an edge case that should be blocked.
+    """
+    with app.app_context():
+        add_to_collection(user_id=sample_user, film_id=sample_film)
+
+        entry = add_to_watchlist(user_id=sample_user, film_id=sample_film)
+
+        assert entry is not None
+        assert entry.film_id == sample_film
