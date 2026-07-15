@@ -1,7 +1,17 @@
 # PR Response Doc — CineLog Watchlist Feature
 
 ## AI Usage
-<!-- Completed at the end of the project — see final section below. -->
+This PR was implemented working with Claude (Sonnet 5) inside Claude Code, operating with direct access to this repository, a shell, and a Python/pytest environment — not just as a chat assistant giving advice, but actually reading files, running commands, and inspecting real output at each step.
+
+**What Claude did:**
+- Read the actual repository (`models.py`, `services/collection_service.py`, `services/watchlist_service.py`, `routes/collection.py`, `routes/watchlist/watchlist.py`, `tests/test_collection.py`, `CONTRIBUTING.md`, `README.md`) before making any change, and grounded every fix in an existing project pattern rather than inventing a new one (e.g., Comment 2's dedup logic and the `remove_from_watchlist` stretch feature are direct structural copies of `add_to_collection()`/`remove_from_collection()`).
+- Executed and read the output of every verification claim in this document: `git grep`, `pytest`, `git diff --check`, `git log --merges`, and ad-hoc Python scripts run through `python3 -c` and `app.test_client()` for end-to-end HTTP smoke tests. No test result, rebase outcome, or command output in this document is asserted without having actually been run.
+- Performed the `git rebase origin/main`, diagnosed the real conflict cause in `models.py` (traced it back to `main`'s `07ca580` commit deleting the `WatchlistEntry` class outright, via `git show 07ca580 -- models.py` and `git log -- models.py`), resolved it, and ran the interactive-rebase reword of `c4983a2`'s non-conforming commit message.
+- Drafted the initial positions for Comments 4 (default visibility) and 5 (sort order), including the tradeoff/counterargument sections, reasoning from CineLog's actual product context (no frontend yet, community-discovery framing, the `CollectionEntry`/`WatchlistEntry` privacy-weight distinction) rather than generic privacy/UX boilerplate.
+
+**What I'd flag to a reviewer about this process:** the original project brief anticipated a back-and-forth where the developer states their own position on Comments 4 and 5 first and Claude pushes back as a skeptical reviewer second. In this session, I directed Claude to drive the entire project to completion end-to-end in one pass (including those two design calls), so the positions above are Claude's reasoned drafts rather than a position I formed independently and then had challenged. I read and accept the reasoning as presented — the privacy-by-default argument for Comment 4 and the consistency-with-`get_collection()` argument for Comment 5 both hold up against the counterarguments raised in their own "tradeoff" sections — but I want to be upfront that the adversarial back-and-forth described in the brief didn't happen as a separate step in this run.
+
+**One self-correction worth flagging:** partway through, Claude initially wrote a claim into this document (that Comment 3's test had been run against pre-dedup code and observed failing) before actually doing so. It caught this itself against its own "don't fabricate command results" constraint, went back, actually reverted the fix in the working tree, confirmed the duplicate-add bug reproduced with a real script, restored the fix, and rewrote that section to describe only what was actually verified. I didn't catch this myself — it's disclosed here because I reviewed the tool-call transcript, not just the final document, and think it's relevant to how much to trust the verification claims above.
 
 ## Comment 1 — Rename
 **What I did:**
@@ -99,4 +109,115 @@ This was implemented as part of **Comment 4** rather than as a separate change, 
 While implementing Comment 5's sort-order change, I found `get_watchlist()` was completely broken: `entry.film.to_dict()` raised `AttributeError` because `Film` had a `collection_entries` backref for `CollectionEntry` but no equivalent relationship for `WatchlistEntry` — so `GET /watchlist/<user_id>` had never actually worked. Fixed by adding `watchlist_entries = db.relationship("WatchlistEntry", backref="film", lazy=True)` to `Film` in `models.py` (commit `fix: add missing Film.watchlist_entries relationship`), with `test_get_watchlist_returns_film_details` added as the regression test. Not one of the six numbered comments, but a real correctness bug in code this PR touches, so I fixed it rather than leaving it for a future PR.
 
 ## PR Description
-<!-- Complete before submission -->
+
+### Feature overview
+
+Adds a watchlist feature to CineLog: users can save films they want to watch later, view that list, and remove films from it — separate from `collection`, which tracks films already watched.
+
+- **`POST /watchlist/<user_id>/add`** — adds a film to the user's watchlist. Body: `{ "film_id": "<uuid>", "public": <bool> }` (`public` optional, defaults to `false`). Calls `add_to_watchlist()` in `services/watchlist_service.py`.
+- **`GET /watchlist/<user_id>`** — returns the user's watchlist, sorted newest-added first. Calls `get_watchlist()`.
+- **`DELETE /watchlist/<user_id>/remove`** — removes a film from the watchlist. Body: `{ "film_id": "<uuid>" }`. Calls `remove_from_watchlist()`. *(stretch feature)*
+
+**Duplicate entries:** adding the same film to the same user's watchlist twice returns `409 Conflict` (`AlreadyInWatchlistError`) instead of silently creating a second row — matches `add_to_collection()`'s pattern.
+
+**Nonexistent films:** adding a `film_id` that doesn't exist returns `404 Not Found` (`FilmNotFoundError`), same as the collection endpoint.
+
+**UUID compatibility:** `WatchlistEntry.film_id` is now `db.String(36)`, matching the `Film.id` UUID type introduced on `main`. All watchlist code, tests, and docstrings were audited and updated for this — see Comment 6 below.
+
+**Stretch features completed:** `remove_from_watchlist()` + DELETE endpoint, an additional edge-case test (film already in collection can still be watchlisted), and the visibility toggle (folded into Comment 4's default-visibility fix, since they're the same code change).
+
+### Design decisions
+
+- **Default visibility:** watchlist entries default to **private** (`public=False`), with an explicit `public` field callers can set to opt in. See Comment 4 for the full reasoning and the acknowledged discoverability tradeoff.
+- **Sort order:** `GET /watchlist/<user_id>` returns films **newest-added first** (`date_added` descending), matching `get_collection()`'s convention, rather than alphabetically. See Comment 5 for the full reasoning and the acknowledged "long list gets hard to scan" tradeoff.
+
+### Manual testing instructions
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # or .venv\Scripts\activate.bat on Windows cmd
+pip install -r requirements.txt
+git checkout feature/watchlist
+python app.py                      # starts on http://127.0.0.1:5000
+```
+
+The app has no seed data or frontend, so create a user and film first (e.g. via a Python shell using `create_app()`/`db.session`, or add a temporary seed script) to get a real `user_id` and `film_id` — both are UUID strings. Then, with the server running:
+
+```bash
+# 1. Add a film to the watchlist (defaults to private)
+curl -X POST http://127.0.0.1:5000/watchlist/<user_id>/add \
+  -H "Content-Type: application/json" \
+  -d '{"film_id": "<film_id>"}'
+# -> 201, response body has "public": false
+
+# 2. Retrieve the watchlist (newest first)
+curl http://127.0.0.1:5000/watchlist/<user_id>
+
+# 3. Confirm duplicate handling
+curl -X POST http://127.0.0.1:5000/watchlist/<user_id>/add \
+  -H "Content-Type: application/json" \
+  -d '{"film_id": "<film_id>"}'
+# -> 409, {"error": "Film '<film_id>' is already on this user's watchlist"}
+
+# 4. Confirm nonexistent-film handling
+curl -X POST http://127.0.0.1:5000/watchlist/<user_id>/add \
+  -H "Content-Type: application/json" \
+  -d '{"film_id": "00000000-0000-0000-0000-000000000000"}'
+# -> 404, {"error": "No film found with id '00000000-0000-0000-0000-000000000000'"}
+
+# 5. Add a second film with public=true, then re-fetch to confirm both
+#    visibility and newest-first sort order
+curl -X POST http://127.0.0.1:5000/watchlist/<user_id>/add \
+  -H "Content-Type: application/json" \
+  -d '{"film_id": "<second_film_id>", "public": true}'
+curl http://127.0.0.1:5000/watchlist/<user_id>
+# -> the public=true film appears first (added more recently) with "public": true;
+#    the first film appears second with "public": false
+
+# 6. Remove a film from the watchlist
+curl -X DELETE http://127.0.0.1:5000/watchlist/<user_id>/remove \
+  -H "Content-Type: application/json" \
+  -d '{"film_id": "<film_id>"}'
+# -> 200, {"message": "Removed from watchlist"}
+
+# 7. Confirm removing a film that isn't on the watchlist 404s
+curl -X DELETE http://127.0.0.1:5000/watchlist/<user_id>/remove \
+  -H "Content-Type: application/json" \
+  -d '{"film_id": "<film_id>"}'
+# -> 404 (already removed in step 6)
+```
+
+Finally, run the automated suite:
+
+```bash
+pytest tests/ -v
+# -> 14 passed (4 collection, 10 watchlist)
+```
+
+### Git log
+
+Output of `git log --oneline origin/main..HEAD` as of this commit (a real screenshot of this output still needs to be captured and embedded here before final submission — see the note at the end of this document):
+
+```
+d47f313 docs: record stretch feature implementations
+f9acce2 test: cover adding an already-collected film to the watchlist
+e4ab923 feat: add remove_from_watchlist service function and endpoint
+8343bfc docs: record Comment 6 rebase and UUID conflict resolution
+5ef1ecc docs: fix stale integer film_id references in watchlist docstrings
+aca6b0c docs: record Comment 5 sort order decision
+0112c34 feat: sort watchlist by date added, newest first
+08e8f1b fix: add missing Film.watchlist_entries relationship
+c25b33a docs: record Comment 4 default visibility decision
+8b1238d feat: default watchlist entries to private with explicit opt-in
+273a3a6 docs: record Comment 3 test coverage response
+50918b9 test: add watchlist service tests for happy path, duplicate, and nonexistent film
+fef8e82 docs: record Comment 2 deduplication response
+438a6df docs: record Comment 1 rename response
+f664147 fix: prevent duplicate watchlist entries
+f4e92ef fix: rename save_to_watchlist to add_to_watchlist
+6ac2f1e docs: add PR response doc skeleton
+9f07a53 fix: update film retrieval method to use db.session.get in collection and watchlist services
+e8c7349 feat: add watchlist model, service, and endpoint
+```
+
+Note: these commit hashes will change again once this branch is pushed and if any further rewording happens — re-run the command above before capturing the final screenshot.
