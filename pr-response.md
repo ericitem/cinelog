@@ -49,10 +49,19 @@ The strongest argument against my position: CineLog is explicitly a *community* 
 
 ## Comment 5 — Sort Order
 **My position:**
+`get_watchlist()` should sort by `date_added` descending (newest first), matching `get_collection()`. I changed `services/watchlist_service.py` from `.join(Film).order_by(Film.title.asc())` to `.order_by(WatchlistEntry.date_added.desc())` and dropped the now-unnecessary `.join(Film)` (it existed only to support ordering by `Film.title`; `entry.film` is still reachable via the relationship for building the response dict).
 
 **Reasoning:**
+The task a watchlist serves is "what did I decide I wanted to watch, and when" — a to-do list, not a reference catalog. Recency is the signal a user cares about there: what did I just add, is anything getting stale. `get_collection()` already encodes "newest first" as the project's convention for exactly this kind of per-user, date-stamped list (`services/collection_service.py`, confirmed by `test_get_collection_returns_newest_first`), so keeping the watchlist alphabetical would make the two nearly-identical endpoints behave differently for no stated reason — a real inconsistency for anyone building a client against both.
+
+Alphabetical browsing by title is also already served elsewhere: `GET /films/` returns the full catalog `order_by(Film.title)`. A user who wants to find a specific title by name has that path. The watchlist's distinct value is personal ordering by when you added it, which alphabetical sorting throws away.
+
+No missing-timestamp limitation applies here — `WatchlistEntry.date_added` already exists via the same `default=lambda: datetime.now(timezone.utc)` pattern used on `CollectionEntry`, so this required no schema change.
 
 **Engagement with the reviewer's point:**
+While implementing this I found (and fixed separately, see the `fix: add missing Film.watchlist_entries relationship` commit) that `get_watchlist()` was actually broken before this change — `entry.film` raised `AttributeError` because `Film` had a `collection_entries` backref for `CollectionEntry` but no equivalent relationship for `WatchlistEntry`. That bug meant the endpoint had never actually returned data, in either sort order, which is worth flagging to the reviewer explicitly since it predates and is independent of this PR's sort-order question.
+
+The strongest case for keeping alphabetical order: a user with a long-standing watchlist (50+ films) may want to quickly scan for whether a specific title is already on it, and recency-ordering pushes an old, still-unwatched entry to the bottom where it's effectively forgotten — arguably a worse outcome for a watchlist's actual purpose (make sure you eventually watch what you added) than for a collection (a historical record you're not "getting back to"). I'm not dismissing this — it's a real cost. But I'd rather ship the convention-consistent default now and add a `?sort=` query param later if usage shows people actually need to search a long list, than pick a single hard-coded order trying to guess which failure mode (forgotten old entry vs. inconsistent API) is worse without real usage data. That's a deliberately scoped-out follow-up, not an oversight.
 
 ## Comment 6 — Rebase
 **What conflicted:**
