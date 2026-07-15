@@ -85,7 +85,18 @@ I also swept the watchlist code for other outdated integer assumptions per the r
 - Manual smoke test via `app.test_client()` against a real UUID-backed SQLite DB: added a film to a watchlist (defaulted to `public: false`), fetched the watchlist, hit the duplicate path (409), hit the nonexistent-film path (404), added a second film with `public: true`, and confirmed `GET /watchlist/<user_id>` returned both films sorted newest-first with the correct `public` values — all UUID-based end to end, not just unit-tested.
 
 ## Stretch Features
-<!-- Include only completed stretch work -->
+
+### Remove from watchlist
+Added `remove_from_watchlist(user_id, film_id)` to `services/watchlist_service.py`, mirroring `remove_from_collection()` in `services/collection_service.py` line for line: query the entry by `(user_id, film_id)`, raise a dedicated `NotInWatchlistError` if it doesn't exist, otherwise `db.session.delete()` + commit and return `True`. Wired it to `DELETE /watchlist/<user_id>/remove` in `routes/watchlist/watchlist.py`, matching `routes/collection.py`'s `remove_film()` route (same body shape `{ "film_id": "<uuid>" }`, same 404-on-`NotInWatchlistError` handling, same success message shape). Tests: `test_remove_from_watchlist_deletes_entry` (happy path) and `test_remove_from_watchlist_nonexistent_entry_raises` (the not-found case), following the same fixture pattern as the rest of `test_watchlist.py`.
+
+### Additional watchlist test
+Added `test_add_to_watchlist_film_already_in_collection_still_allowed`, which adds a film to a user's *collection* first, then confirms it can still be added to that same user's *watchlist* without error. This wasn't explicitly requested by any of the six comments, but it's a real CineLog scenario the existing tests don't cover: collection and watchlist are two independent tables/features with no cross-constraint between them, and re-watching a film you've already logged is normal user behavior (not something that should be silently blocked because it happens to already be in your collection). Without this test, a future change that accidentally coupled the two features (e.g. someone "helpfully" adding a check like "skip if already watched") would have shipped without any test catching the regression.
+
+### Visibility toggle
+This was implemented as part of **Comment 4** rather than as a separate change, because the two are the same code: a private-by-default watchlist is only usable if callers have an explicit way to opt in to `public=True`. See Comment 4 above for the full reasoning; the concrete change was adding a `public` parameter to `add_to_watchlist()` (default `False`) and accepting an optional `"public"` key on `POST /watchlist/<user_id>/add`'s request body. Tests `test_add_to_watchlist_defaults_to_private` and `test_add_to_watchlist_public_override` cover both sides of the toggle.
+
+### Bonus fix found along the way
+While implementing Comment 5's sort-order change, I found `get_watchlist()` was completely broken: `entry.film.to_dict()` raised `AttributeError` because `Film` had a `collection_entries` backref for `CollectionEntry` but no equivalent relationship for `WatchlistEntry` — so `GET /watchlist/<user_id>` had never actually worked. Fixed by adding `watchlist_entries = db.relationship("WatchlistEntry", backref="film", lazy=True)` to `Film` in `models.py` (commit `fix: add missing Film.watchlist_entries relationship`), with `test_get_watchlist_returns_film_details` added as the regression test. Not one of the six numbered comments, but a real correctness bug in code this PR touches, so I fixed it rather than leaving it for a future PR.
 
 ## PR Description
 <!-- Complete before submission -->
