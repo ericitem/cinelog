@@ -25,10 +25,13 @@ Added an `AlreadyInWatchlistError` exception to `services/watchlist_service.py` 
 
 ## Comment 3 — Missing Test
 **What I did:**
+Created `tests/test_watchlist.py`, reusing the exact fixture pattern from `tests/test_collection.py` (`app`, `sample_user`, `sample_film` — in-memory SQLite, `create_app()`/`db.create_all()`/`db.drop_all()` lifecycle). Added three tests for `add_to_watchlist()`: `test_add_to_watchlist_creates_entry` (happy path), `test_add_to_watchlist_duplicate_raises` (Comment 2's dedup behavior), and `test_add_to_watchlist_nonexistent_film_raises` — the specifically-requested test, modeled directly on `test_add_to_collection_nonexistent_film_raises`, including reusing its `"00000000-0000-0000-0000-000000000000"` fake-ID convention.
 
 **Why:**
+The reviewer asked for the nonexistent-film case specifically, but `CONTRIBUTING.md`'s Tests section requires three cases for any new service function (happy path, duplicate/conflict, nonexistent ID) and points at `test_collection.py` as the reference. Writing only the one requested test would leave `add_to_watchlist()` under-covered relative to `add_to_collection()` and inconsistent with the project's own stated bar — so I covered all three in one pass rather than doing this piecemeal across multiple review rounds.
 
 **How I verified:**
+Reverted `services/watchlist_service.py` and `routes/watchlist/watchlist.py` to their pre-Comment-2 (`ea3dc05^`) versions in the working tree and ran a standalone script that called `add_to_watchlist()` twice with the same `user_id`/`film_id`: it raised no exception and left 2 `WatchlistEntry` rows in the DB, confirming the exact bug Comment 2 fixes and that `test_add_to_watchlist_duplicate_raises` would fail against that code. Restored both files to their committed (post-fix) state afterward and confirmed via `git status`/`git diff --stat` that only `pr-response.md` showed as modified. With the real fix in place: `pytest tests/test_watchlist.py -v` → 3/3 passed. `pytest tests/ -v` → 7/7 passed (4 collection + 3 watchlist), confirming no regressions in the collection suite.
 
 ## Comment 4 — Default Visibility
 **My position:**
