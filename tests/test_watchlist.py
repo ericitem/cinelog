@@ -15,7 +15,7 @@ from services.watchlist_service import (
     get_watchlist,
     AlreadyInWatchlistError,
 )
-from services.collection_service import FilmNotFoundError
+from services.collection_service import FilmNotFoundError, add_to_collection
 
 
 @pytest.fixture
@@ -104,6 +104,24 @@ def test_add_to_watchlist_nonexistent_film_raises(app, sample_user):
 
         with pytest.raises(FilmNotFoundError):
             add_to_watchlist(user_id=sample_user, film_id=fake_film_id)
+
+
+# ── get_watchlist ─────────────────────────────────────────────────────────────
+
+def test_get_watchlist_returns_film_details(app, sample_user, sample_film):
+    """
+    get_watchlist() should return the film's details plus watchlist metadata
+    (date_added, public) for each entry.
+    """
+    with app.app_context():
+        add_to_watchlist(user_id=sample_user, film_id=sample_film)
+
+        watchlist = get_watchlist(sample_user)
+
+        assert len(watchlist) == 1
+        assert watchlist[0]["title"] == "Paddington 2"
+        assert "date_added" in watchlist[0]
+        assert "public" in watchlist[0]
 
 
 # ── Default visibility (Comment 4) ───────────────────────────────────────────
