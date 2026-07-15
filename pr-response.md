@@ -65,10 +65,24 @@ The strongest case for keeping alphabetical order: a user with a long-standing w
 
 ## Comment 6 — Rebase
 **What conflicted:**
+Ran `git branch backup/watchlist-before-rebase` before touching anything, then `git fetch origin` and `git rebase origin/main`. `main` had advanced with `07ca580 refactor: migrate film IDs from integer to UUID` (changed `Film.id` and `CollectionEntry.film_id` from `db.Integer` to `db.String(36)`) and `718a9a8 chore: add .gitignore for generated files` (merged via `bbe206c`).
+
+The rebase replayed 14 commits. My own `.gitignore` commit (`9f276c8`) was auto-skipped as a duplicate of `718a9a8` — same content, so no conflict there. The two pre-existing feature commits (`ec90edb`, `7c37bcd`) and my Comments 1–3 commits applied cleanly since none of them touch `models.py`.
+
+The real conflict hit at `d65198b` (Comment 4's "default to private" change), in `models.py`. The cause wasn't really about integer-vs-UUID typing directly — it's that `WatchlistEntry` had only ever existed via the repo's shared initial scaffold commit (`014ae54`), and `main`'s UUID-migration commit (`07ca580`) deleted the entire `WatchlistEntry` class outright (since, as of `main`, the watchlist feature wasn't merged yet — I confirmed this with `git show 07ca580 -- models.py`). Since neither `ec90edb` nor `7c37bcd` re-added the class, `d65198b` was the first commit in the replay sequence that assumed `WatchlistEntry` existed, and it didn't in the new base — so git couldn't find matching context to apply the one-line `public` default change and surfaced it as a conflict.
 
 **How I resolved it:**
+Re-added the `WatchlistEntry` class to `models.py` with `film_id` as `db.String(36)` (matching the new `Film.id` type) instead of the old `db.Integer`, keeping `public = db.Column(db.Boolean, default=False)` (Comment 4's already-decided default). Removed the conflict markers, ran `git grep -nE '^(<<<<<<<|=======|>>>>>>>)'` to confirm none remained, staged with `git add models.py`, and ran `git rebase --continue`. The rebase then completed the remaining commits (including `66ece73`, the `Film.watchlist_entries` backref fix) without further conflicts — that one applied cleanly since it only added a new relationship line to `Film`, which the UUID migration hadn't touched.
+
+I also swept the watchlist code for other outdated integer assumptions per the review checklist: found and fixed two stale docstring references (`services/watchlist_service.py`'s `add_to_watchlist` docstring and `routes/watchlist/watchlist.py`'s route docstring) that still said `film_id (int)` / `"film_id": <int>` — committed as `docs: fix stale integer film_id references in watchlist docstrings`. No `<int:film_id>` route converters, hard-coded numeric IDs, or UUID/string comparison bugs were found elsewhere in the watchlist code (`tests/test_watchlist.py` already used a UUID-shaped string for its fake-ID test, matching `test_collection.py`'s existing convention, so it needed no changes).
 
 **How I verified that no conflict remains:**
+- `git status` → clean working tree, "nothing to commit."
+- `git grep -nE '^(<<<<<<<|=======|>>>>>>>)'` → no matches, repo-wide.
+- `git diff --check` → no whitespace/conflict-marker warnings.
+- `pytest tests/ -v` → 11/11 passed (4 collection + 7 watchlist) on the rebased branch.
+- `git log --merges origin/main..HEAD` → empty output, confirming no merge commits were introduced.
+- Manual smoke test via `app.test_client()` against a real UUID-backed SQLite DB: added a film to a watchlist (defaulted to `public: false`), fetched the watchlist, hit the duplicate path (409), hit the nonexistent-film path (404), added a second film with `public: true`, and confirmed `GET /watchlist/<user_id>` returned both films sorted newest-first with the correct `public` values — all UUID-based end to end, not just unit-tested.
 
 ## Stretch Features
 <!-- Include only completed stretch work -->
