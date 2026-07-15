@@ -23,7 +23,7 @@ def add_film(user_id):
     """
     POST /watchlist/<user_id>/add
 
-    Body: { "film_id": <int>, "public": <bool> }  (public optional, defaults to False)
+    Body: { "film_id": "<uuid>", "public": <bool> }  (public optional, defaults to False)
     """
     data = request.get_json()
     if not data or "film_id" not in data:

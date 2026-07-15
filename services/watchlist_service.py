@@ -20,7 +20,7 @@ def add_to_watchlist(user_id, film_id, public=False):
 
     Args:
         user_id (str): UUID of the user.
-        film_id (int): ID of the film. (Note: integer — pre-refactor)
+        film_id (str): UUID of the film.
         public (bool, optional): Whether the entry is visible to other users.
             Defaults to False — see Comment 4 in pr-response.md for the
             reasoning behind a private-by-default watchlist.
